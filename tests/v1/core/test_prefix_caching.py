@@ -61,6 +61,7 @@ from vllm.v1.core.kv_cache_utils import (
 from vllm.v1.core.sched.output import SchedulerOutput
 from vllm.v1.core.sched.scheduler import Scheduler
 from vllm.v1.core.single_type_kv_cache_manager import (
+    ChunkedLocalAttentionManager,
     DFlashSlidingWindowManager,
     HiSparseHotManager,
     HiSparseResidentManager,
@@ -109,6 +110,83 @@ def _mamba_layer(
         enable_prefix_caching=enable_prefix_caching,
         num_speculative_blocks=num_speculative_blocks,
     )
+
+
+@pytest.mark.parametrize(
+    "layer",
+    [
+        pytest.param(
+            _swa_layer(
+                sliding_window=32,
+                block_size=16,
+                num_kv_heads=1,
+                head_size=1,
+                dtype=torch.float32,
+            ),
+            id="sliding_window",
+        ),
+        pytest.param(
+            _dflash_layer(
+                sliding_window=32,
+                num_speculative_tokens=2,
+                block_size=16,
+                num_kv_heads=1,
+                head_size=1,
+                dtype=torch.float32,
+            ),
+            id="dflash_sliding_window",
+        ),
+        pytest.param(
+            ChunkedLocalAttentionManager.layer_config(
+                AttentionSpec(
+                    block_size=16,
+                    num_kv_heads=1,
+                    head_size=1,
+                    dtype=torch.float32,
+                ),
+                attention_chunk_size=32,
+            ),
+            id="chunked_local_attention",
+        ),
+        pytest.param(
+            _mamba_layer(
+                enable_prefix_caching=True,
+                block_size=16,
+                shapes=((1, 1),),
+                dtypes=(torch.float32,),
+            ),
+            id="mamba",
+        ),
+    ],
+)
+@pytest.mark.parametrize("num_hash_lookahead_tokens", [1, 2])
+def test_prefix_cache_lookup_with_multi_token_lookahead(
+    layer: KVCacheLayerConfig,
+    num_hash_lookahead_tokens: int,
+):
+    block_size = 16
+    num_tokens = block_size + 1
+    manager = make_kv_cache_manager(
+        KVCacheConfig(
+            num_blocks=16,
+            kv_cache_tensors=[],
+            kv_cache_groups=[new_kv_cache_group(["layer"], layer)],
+        ),
+        max_model_len=8192,
+        enable_caching=True,
+        hash_block_size=block_size,
+        num_hash_lookahead_tokens=num_hash_lookahead_tokens,
+    )
+    request = make_request(
+        "request",
+        list(range(num_tokens)),
+        block_size,
+        sha256,
+        num_hash_lookahead_tokens=num_hash_lookahead_tokens,
+    )
+
+    _, hit_length, _ = manager.get_computed_blocks(request)
+    assert hit_length == 0
 
 
 @pytest.fixture(autouse=True)
