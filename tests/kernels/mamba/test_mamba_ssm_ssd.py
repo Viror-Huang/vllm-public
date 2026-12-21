@@ -277,6 +277,63 @@ def test_mamba_chunk_scan_single_example(d_head, n_heads, seq_len_chunk_size, it
     )
 
 
+def test_mamba_chunk_scan_dt_limit():
+    """Applying dt_limit before softplus matches a pre-clamped dt input."""
+    seqlen, chunk_size, n_heads, d_head = 64, 32, 4, 8
+    A, _, X, B, C = generate_random_inputs(
+        1, seqlen, n_heads, d_head, itype=torch.float32
+    )
+    X, B, C = X.squeeze(0), B.squeeze(0), C.squeeze(0)
+
+    dt_raw = torch.zeros(seqlen, n_heads, device=DEVICE, dtype=torch.float32)
+    dt_bias = torch.full((n_heads,), -20.0, device=DEVICE, dtype=torch.float32)
+    dt_limit = (0.05, 0.1)
+    dt_clamped = F.softplus(dt_raw + dt_bias).clamp(*dt_limit)
+
+    cu_seqlens = torch.tensor([0, seqlen], dtype=torch.int32, device=DEVICE)
+    cu_chunk_seqlens, last_chunk_indices, seq_idx = compute_varlen_chunk_metadata(
+        cu_seqlens, chunk_size
+    )
+
+    def run(dt, *, dt_softplus, dt_bias, dt_limit):
+        out = torch.empty_like(X)
+        mamba_chunk_scan_combined_varlen(
+            X,
+            dt,
+            A,
+            B,
+            C,
+            chunk_size,
+            cu_seqlens=cu_seqlens,
+            cu_chunk_seqlens=cu_chunk_seqlens,
+            last_chunk_indices=last_chunk_indices,
+            seq_idx=seq_idx,
+            out=out,
+            D=None,
+            dt_bias=dt_bias,
+            dt_softplus=dt_softplus,
+            dt_limit=dt_limit,
+        )
+        return out
+
+    out_limited = run(dt_raw, dt_softplus=True, dt_bias=dt_bias, dt_limit=dt_limit)
+    out_preclamped = run(
+        dt_clamped,
+        dt_softplus=False,
+        dt_bias=None,
+        dt_limit=(0.0, float("inf")),
+    )
+    out_unclamped = run(
+        dt_raw,
+        dt_softplus=True,
+        dt_bias=dt_bias,
+        dt_limit=(0.0, float("inf")),
+    )
+
+    torch.testing.assert_close(out_limited, out_preclamped, atol=1e-5, rtol=1e-5)
+    assert not torch.allclose(out_limited, out_unclamped, atol=1e-4, rtol=1e-4)
+
+
 @pytest.mark.parametrize("itype", [torch.float32])
 @pytest.mark.parametrize("n_heads", [4, 8])
 @pytest.mark.parametrize("d_head", [5, 16, 32])

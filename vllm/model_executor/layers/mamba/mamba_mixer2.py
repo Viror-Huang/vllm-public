@@ -357,6 +357,7 @@ class MambaMixer2(MambaBase, PluggableLayer):
         cache_config: CacheConfig | None = None,
         quant_config: QuantizationConfig | None = None,
         prefix: str = "",
+        time_step_limit: Sequence[float] | None = None,
     ):
         super().__init__()
 
@@ -392,6 +393,11 @@ class MambaMixer2(MambaBase, PluggableLayer):
             state_len=conv_kernel_size - 1
         )
         self.activation = activation
+        self.time_step_limit = (
+            (0.0, float("inf"))
+            if time_step_limit is None
+            else (float(time_step_limit[0]), float(time_step_limit[1]))
+        )
 
         self.intermediate_size = intermediate_size
         self.head_dim = head_dim
@@ -893,7 +899,7 @@ class MambaMixer2(MambaBase, PluggableLayer):
                     dt_bias=self.dt_bias,
                     initial_states=initial_states,
                     dt_softplus=True,
-                    dt_limit=(0.0, float("inf")),
+                    dt_limit=self.time_step_limit,
                     state_dtype=ssm_state_dtype,
                     final_states_out=final_states if write_final_states else None,
                     final_state_indices=(
@@ -928,6 +934,7 @@ class MambaMixer2(MambaBase, PluggableLayer):
                     torch.ones(batch, device=device, dtype=torch.bool)
                     if use_initial_states
                     else None,
+                    dt_limit=self.time_step_limit,
                 )
 
         logger.debug("Mamba2 SSD kernel warmup completed for layer %s", self.prefix)
@@ -1084,6 +1091,7 @@ class MambaMixer2(MambaBase, PluggableLayer):
                     ssm_state,
                     state_indices_tensor_p,
                     has_initial_states_p if prep_initial_states else None,
+                    dt_limit=self.time_step_limit,
                 )
             else:
                 initial_states = None
@@ -1125,7 +1133,7 @@ class MambaMixer2(MambaBase, PluggableLayer):
                     initial_states=initial_states,
                     return_intermediate_states=has_checkpoints,
                     dt_softplus=True,
-                    dt_limit=(0.0, float("inf")),
+                    dt_limit=self.time_step_limit,
                     out=preallocated_ssm_out_p.view(
                         num_prefill_tokens, -1, self.head_dim
                     ),

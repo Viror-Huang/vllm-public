@@ -65,6 +65,7 @@ def mamba_chunk_scan_flashinfer(
     ssm_state: torch.Tensor,
     state_indices: torch.Tensor,
     has_initial_states: torch.Tensor | None,
+    dt_limit: tuple[float, float] = (0.0, float("inf")),
 ) -> None:
     """Scan the prefill tokens and write each sequence's final state.
 
@@ -101,6 +102,7 @@ def mamba_chunk_scan_flashinfer(
         D=D,
         dt_bias=dt_bias,
         dt_softplus=True,
+        dt_limit=dt_limit,
         initial_states=initial_states,
         cu_seqlens=cu_seqlens,
         out=out.unsqueeze(0),
