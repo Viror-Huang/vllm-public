@@ -1507,7 +1507,7 @@ class TimedTrace(BenchmarkDataset):
             self.data = f.readlines()
 
     def _sample_token(
-        self, num_tokens: int, tokenizer: TokenizerLike, seed: int | None = None
+        self, num_tokens: int, tokenizer: TokenizerLike, seed: int | str | None = None
     ) -> list[int]:
         # Initialize vocab only if it doesn't exist yet
         if not hasattr(self, "vocab"):
@@ -1602,6 +1602,14 @@ class TimedTrace(BenchmarkDataset):
             prompt_ids = self._expand_prompt(
                 entry.get(self.label_hash_ids, []), input_length, tokenizer
             )
+
+            # Unhashed tokens have no known prefix sharing across requests.
+            if (remaining := input_length - len(prompt_ids)) > 0:
+                prompt_ids.extend(
+                    self._sample_token(
+                        remaining, tokenizer, seed=f"{self.random_seed}:{ind}"
+                    )
+                )
 
             # Get timestamp with proper error handling
             ts_value = entry.get(self.label_ts)
@@ -2372,7 +2380,7 @@ def get_samples(
         assert tokenizer is not None, (
             "Tokenizer must be initialized for the 'timed_trace' dataset."
         )
-        dataloader = TimedTrace(**vars(args))
+        dataloader = TimedTrace(random_seed=args.seed, **vars(args))
         input_requests = dataloader.sample(
             num_requests=args.num_prompts,
             tokenizer=tokenizer,

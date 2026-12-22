@@ -1236,6 +1236,11 @@ with them.
 
 #### Running MoonshotAI traces
 
+If `hash_ids` is missing or covers fewer tokens than `input_length`, the Python
+benchmark samples the remaining tokens independently for each row using
+`--seed`. Set `--timed-trace-chunk-hash-size` to match the trace so that shared
+prefixes are replayed correctly.
+
 Start the server:
 
 ```bash
